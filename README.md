@@ -1,66 +1,172 @@
 # StudyBloom
 
-StudyBloom is a personalized study-planning app designed to help students organize subjects, prepare for exams, and build consistent study habits. It supports the UN Sustainable Development Goal 4: Quality Education.
+StudyBloom is a personalized study-planning app for students. It helps learners organize subjects and exam dates, follow a weekly plan, track focused study time, and ask an AI assistant for learning help. The project is aligned with UN Sustainable Development Goal 4: Quality Education.
 
-## What the app does
+## What students can do
 
-- Organizes subjects, exams, and study plans.
-- Generates weekly plans with Gemini, with a deterministic fallback if plan generation is unavailable.
-- Provides a focus timer with custom durations and study-session tracking.
-- Offers a Gemini study assistant for explanations and revision help.
-- Shows weekly and subject-based study analytics.
+- **Landing page and sign-in:** Learn about StudyBloom and sign in or create an account with Clerk.
+- **Dashboard:** See total recorded study time, completed planned sessions, subject and exam counts, today's plan, and upcoming exam dates.
+- **Subjects:** Add subjects with a difficulty, priority, preparation level, and comma-separated topics. Review preparation progress and remove subjects.
+- **Exams:** Upcoming exams are shown on the dashboard. The API supports creating, viewing, editing, and deleting exam records.
+- **Study plans:** Generate a one-week schedule based on study profile, available days, study time, subjects, and exams. Mark plan sessions complete or pending.
+- **Focus timer:** Start with 25 minutes or set a custom duration from 1 to 1,440 minutes. Pause, resume, and reset it. Timer state is saved in browser storage for the signed-in user, so it survives navigation and refresh on that browser. Completed sessions are recorded by the API.
+- **AI study assistant:** Ask for explanations, revision help, quizzes, or study strategies. Replies render Markdown for readability. Messages are stored by the API.
+- **Analytics:** Review total study time, completed sessions, activity by day for the current seven-day period, and study time by subject.
 
-## How it works
+### Client pages
 
-1. Students sign in through Clerk.
-2. The React app sends authenticated requests to the Express API.
-3. The API validates requests, scopes user data to the signed-in account, and stores profiles, plans, exams, conversations, and study logs in MongoDB.
-4. Gemini supports study-plan generation and chat. If Gemini is unavailable, plan generation can use the built-in fallback planner; chat displays the provider error.
-5. Analytics are calculated from saved study logs. The focus timer also saves its active state in the browser so it can resume after navigation or refresh.
-
-## Technology stack
-
-| Technology | Why it is used |
+| Path | Page |
 | --- | --- |
-| React, TypeScript, Vite | Build a typed, responsive app with a fast development workflow. |
-| React Router | Navigate between the dashboard, plans, focus timer, assistant, and analytics. |
-| Express, TypeScript, Zod | Provide the REST API and validate incoming data. |
-| MongoDB, Mongoose | Store user profiles and study data as related documents. |
-| Clerk | Handle sign-in and identify users for protected API requests. |
-| Google Gemini (`@google/genai`) | Generate study guidance and answer learning questions. |
-| Axios, Recharts, Motion, React Markdown | Connect to the API, visualize analytics, add UI transitions, and format assistant replies. |
+| `/` | Landing page and sign-in entry point. |
+| `/app` | Dashboard. |
+| `/app/subjects` | Subject management. |
+| `/app/plans` | Weekly plans and session completion. |
+| `/app/focus` | Persistent focus timer. |
+| `/app/assistant` | Gemini study assistant. |
+| `/app/analytics` | Study statistics and charts. |
+
+## Typical student workflow
+
+1. Sign in and add subjects, including topics and current preparation levels.
+2. Add exam dates through the exams API; the dashboard displays upcoming deadlines.
+3. Generate a weekly study plan and review its scheduled sessions.
+4. Study with the plan or focus timer, then mark planned sessions complete.
+5. Review the dashboard and Analytics page to see recorded progress.
+6. Ask the assistant for learning explanations or revision guidance when needed.
+
+## How the application works
+
+```text
+Browser (React client)
+   └── authenticated HTTP requests
+       └── Express REST API (/api/v1)
+           ├── Clerk verifies identity
+           ├── MongoDB stores user-owned study data
+           └── Gemini generates AI content
+               └── deterministic planner is used if plan generation fails
+```
+
+- The client uses Clerk's session token for protected API calls.
+- The server uses the verified Clerk user ID to scope profiles, subjects, exams, plans, logs, and conversations.
+- Request bodies are validated with Zod before the server writes data.
+- Successful API responses use a `{ success, message, data }` shape.
+- The app stores active timer state in browser storage; study records and other app-owned data are stored in MongoDB.
+
+## Technology stack and why
+
+| Technology | Purpose |
+| --- | --- |
+| React, TypeScript, Vite | Build the interactive, typed client and provide a fast local development/build workflow. |
+| React Router | Route between the dashboard, subjects, plans, focus timer, assistant, and analytics pages. |
+| Axios | Make API requests and attach the Clerk session token. |
+| Clerk | Provide user sign-in and identity for protected data. |
+| Node.js, Express, TypeScript | Run the REST API and its middleware. |
+| Zod | Validate environment settings, request data, and generated plan content. |
+| MongoDB, Mongoose | Persist user profiles, subjects, exams, study plans, session logs, and AI conversations. |
+| Google Gemini (`@google/genai`) | Generate study plans and answer assistant questions. |
+| Recharts, Motion, React Markdown | Display analytics, animate interface elements, and format assistant replies. |
+| Helmet, CORS, express-rate-limit | Add standard HTTP security headers, control client access, and limit AI requests. |
+
+## AI behavior and requirements
+
+- `POST /api/v1/plans/generate` tries Gemini first. If Gemini is unavailable or its output is invalid, the server creates a deterministic fallback plan from available profile and subject data. At least one subject is needed to generate a plan.
+- `POST /api/v1/ai/chat` requires a working Gemini API key and an available model. Chat errors such as provider rate limits or temporary outages are returned to the client; chat does not use the fallback planner.
+- The Gemini model is configurable with `GEMINI_MODEL`. Use a model ID available to your Google AI Studio project.
+- AI output can be inaccurate; students should verify important academic information.
+
+## Data stored
+
+- **User profile:** Name, course/education details, timezone, study availability, preferred time, goals, and onboarding status.
+- **Subject:** Name, difficulty, preparation/target levels, priority, weekly target, and topics.
+- **Examination:** Title, date, linked subjects/topics, and notes.
+- **Study plan:** Date range, AI/fallback source, status, and scheduled sessions.
+- **Study log:** Start/end times, duration, optional subject/plan links, and notes.
+- **AI conversation:** User and assistant messages.
+
+Each record is associated with a user ID. The focus timer's active state is kept in local browser storage, not synchronized across devices.
+
+## API overview
+
+Protected endpoints are under `/api/v1`. Except for `GET /health`, requests require authentication (unless local development bypass is explicitly enabled).
+
+| Route | Methods | Purpose |
+| --- | --- | --- |
+| `/health` | `GET` | Check API and MongoDB connection status. |
+| `/users/me` | `GET`, `PATCH` | Read or update the signed-in user's profile. |
+| `/onboarding` | `POST`; `/onboarding/status` | Save onboarding data and check completion. |
+| `/subjects` | `GET`, `POST` | List or create subjects. |
+| `/subjects/:id` | `GET`, `PATCH`, `DELETE` | Read, update, or delete a subject. |
+| `/exams` | `GET`, `POST` | List or create exams. |
+| `/exams/:id` | `GET`, `PATCH`, `DELETE` | Read, update, or delete an exam. |
+| `/plans` | `GET` | List study plans. |
+| `/plans/generate` | `POST` | Generate an AI or fallback plan. |
+| `/plans/:id` | `GET`, `PATCH` | Read or update a plan. |
+| `/plans/:id/sessions/:sessionId` | `PATCH` | Update a planned session; completion creates a study log. |
+| `/sessions`, `/sessions/history` | `GET`; `/sessions` also supports `POST` | Record and retrieve study sessions. |
+| `/ai/chat` | `POST` | Ask the Gemini study assistant a question. |
+| `/analytics/summary`, `/analytics/weekly`, `/analytics/subjects` | `GET` | Retrieve study totals and activity summaries. |
 
 ## Run locally
 
-**Requirements:** Node.js/npm, a MongoDB database, and Clerk keys. A Gemini API key is needed for live AI features.
+### Requirements
 
-1. Install the root and app dependencies:
-   ```bash
-   npm install
-   npm run install:all
-   ```
-2. Configure `server/.env` using the server variables in `.env.example`. Configure `client/.env` with the client variables (`VITE_API_URL` and `VITE_CLERK_PUBLISHABLE_KEY`).
-3. Start the client and API:
-   ```bash
-   npm run dev
-   ```
-4. Open `http://localhost:5173`. The API runs at `http://localhost:5000`.
+- Node.js and npm.
+- A MongoDB database (for example, MongoDB Atlas).
+- Clerk keys for the sign-in flow.
+- A Google Gemini API key for AI features. Plan generation can fall back if Gemini is unavailable; chat requires Gemini.
 
-Keep `.env` files private and never commit API keys or other secrets. `DEV_AUTH_BYPASS` is for local development only and must not be enabled in production.
+### Install and configure
 
-## Main API routes
+From the project root:
 
-Protected routes use the `/api/v1` prefix.
+```bash
+npm install
+npm run install:all
+```
 
-- `GET /health` — API and database health.
-- `/users/me`, `/onboarding` — user profile and onboarding.
-- `/subjects`, `/exams` — study subjects and examinations.
-- `/plans` — retrieve, generate, and update study plans.
-- `/sessions` — record and retrieve study sessions.
-- `POST /ai/chat` — send a message to the study assistant.
-- `/analytics/summary`, `/analytics/weekly`, `/analytics/subjects` — study statistics.
+Use `.env.example` as a reference. Put server settings in `server/.env` and Vite client settings in `client/.env`.
 
-## Build and tests
+| File | Setting | Purpose |
+| --- | --- | --- |
+| `server/.env` | `MONGODB_URI` | MongoDB connection string. |
+| `server/.env` | `CLERK_SECRET_KEY` | Verify Clerk sessions on the API. |
+| `server/.env` | `GEMINI_API_KEY` | Enable Gemini plan generation and chat. |
+| `server/.env` | `GEMINI_MODEL` | Select the Gemini API model. |
+| `server/.env` | `PORT`, `CLIENT_ORIGIN`, `NODE_ENV` | Configure the API port, allowed client origin, and runtime mode. |
+| `server/.env` | `DEV_AUTH_BYPASS` | Optional local-only API auth bypass; keep disabled in production. |
+| `client/.env` | `VITE_API_URL` | API base URL, normally `http://localhost:5000/api/v1`. |
+| `client/.env` | `VITE_CLERK_PUBLISHABLE_KEY` | Start the Clerk-powered client. |
+
+Never commit `.env` files or share their contents; they can contain credentials. Restart the relevant dev server after changing environment values.
+
+The server-side development bypass does not replace the client Clerk setup: the current client still needs `VITE_CLERK_PUBLISHABLE_KEY` to start.
+
+### Start the app
+
+```bash
+npm run dev
+```
+
+The client is at `http://localhost:5173`; the API is at `http://localhost:5000`. The root command starts both development servers.
+
+## Project layout
+
+```text
+client/                 React/Vite application and UI tests
+  src/App.tsx            Pages, routing, and main client behavior
+  src/components/        Shared layout, Clerk bridge, and assistant renderer
+server/                 Express API
+  src/app.ts             API routes and middleware setup
+  src/models/            Mongoose data models
+  src/services/          Gemini, fallback planning, and analytics logic
+  src/middleware/        Authentication and error handling
+docs/architecture.md    High-level system diagram
+.env.example             Environment variable reference
+```
+
+## Build and test
+
+Run from the project root:
 
 ```bash
 npm run build
