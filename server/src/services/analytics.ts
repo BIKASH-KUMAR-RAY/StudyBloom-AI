@@ -39,3 +39,41 @@ export function buildWeeklyBuckets(logs: StudyLogEntry[], now: Date, timezone: s
       .reduce((total, log) => total + log.actualDurationMinutes, 0),
   }));
 }
+
+function addDateKeyDays(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T12:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function summarizeStudyStreak(logs: StudyLogEntry[], now: Date, timezone: string) {
+  const formatter = new Intl.DateTimeFormat('en', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const todayKey = getDateKey(now, formatter);
+  const activeDays = [...new Set(
+    logs
+      .map((log) => getDateKey(log.startedAt, formatter))
+      .filter((date) => date <= todayKey),
+  )].sort();
+
+  let longestStreakDays = 0;
+  let currentRun = 0;
+  let previousDay = 0;
+  for (const date of activeDays) {
+    const day = Date.parse(`${date}T00:00:00.000Z`);
+    currentRun = previousDay && day - previousDay === 24 * 60 * 60 * 1000 ? currentRun + 1 : 1;
+    longestStreakDays = Math.max(longestStreakDays, currentRun);
+    previousDay = day;
+  }
+
+  const lastActiveDay = activeDays[activeDays.length - 1];
+  const currentStreakDays = lastActiveDay === todayKey || lastActiveDay === addDateKeyDays(todayKey, -1)
+    ? currentRun
+    : 0;
+
+  return { currentStreakDays, longestStreakDays };
+}

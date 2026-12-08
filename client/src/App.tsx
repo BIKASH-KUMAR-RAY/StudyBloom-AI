@@ -6,6 +6,8 @@ import { SignInButton, SignUpButton, useAuth } from '@clerk/react';
 import { ArrowRight, BookOpen, CalendarDays, Check, Clock3, GraduationCap, Menu, Play, RefreshCw, Sparkles, Target, X } from 'lucide-react';
 import { AssistantMessage } from './components/AssistantMessage';
 import { Layout } from './components/Layout';
+import { QuizzesPage } from './pages/QuizzesPage';
+import { WeeklyReportPage } from './pages/WeeklyReportPage';
 import { api } from './services/api';
 import type { AcademicProfile, Subject, Topic, Unit, Examination, StudyPlan } from './types';
 
@@ -77,7 +79,12 @@ function Dashboard() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [exams, setExams] = useState<Examination[]>([]);
   const [plan, setPlan] = useState<StudyPlan | null>(null);
-  const [summary, setSummary] = useState<{ totalStudyMinutes: number; completedSessions: number }>({ totalStudyMinutes: 0, completedSessions: 0 });
+  const [summary, setSummary] = useState<{
+    totalStudyMinutes: number;
+    completedSessions: number;
+    currentStreakDays: number;
+    longestStreakDays: number;
+  }>({ totalStudyMinutes: 0, completedSessions: 0, currentStreakDays: 0, longestStreakDays: 0 });
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   useEffect(() => {
@@ -95,6 +102,8 @@ function Dashboard() {
         <div className="stat-grid">
           <div className="stat-card indigo"><span>Total study time</span><strong>{Math.floor(minutes / 60)}h {minutes % 60}m</strong><small>Across saved sessions</small></div>
           <div className="stat-card blue"><span>Sessions completed</span><strong>{summary.completedSessions}</strong><small>Keep up the rhythm</small></div>
+          <div className="stat-card teal"><span>Current streak</span><strong>{summary.currentStreakDays} {summary.currentStreakDays === 1 ? 'day' : 'days'}</strong><small>{summary.currentStreakDays ? 'Keep your study rhythm going' : 'Log a session to start your streak'}</small></div>
+          <div className="stat-card coral"><span>Longest streak</span><strong>{summary.longestStreakDays} {summary.longestStreakDays === 1 ? 'day' : 'days'}</strong><small>Your personal best</small></div>
           <div className="stat-card teal"><span>Subjects</span><strong>{subjects.length}</strong><small>{subjects.length ? 'Active learning areas' : 'Add your first subject'}</small></div>
           <div className="stat-card coral"><span>Upcoming exams</span><strong>{exams.length}</strong><small>{exams.length ? 'Plan with deadlines in mind' : 'No exams scheduled'}</small></div>
         </div>
@@ -592,7 +601,7 @@ function AssistantPage() {
   };
   return <Layout>
     <div className="dashboard">
-      <PageHeader title="AI study assistant" subtitle="Ask questions, revise concepts or build a learning strategy" action={<button className="button secondary" onClick={refreshConversation} disabled={loadingConversation || loading}><RefreshCw size={16} /> Refresh conversation</button>} />
+      <PageHeader title="StudyBloom AI" subtitle="Ask questions, revise concepts or build a learning strategy" action={<button className="button secondary" onClick={refreshConversation} disabled={loadingConversation || loading}><RefreshCw size={16} /> Refresh conversation</button>} />
       <div className="chat-layout">
         <aside className="chat-prompts">
           <span>Try asking</span>
@@ -671,6 +680,8 @@ export default function App() {
         <Route path="/app/plans" element={<ProtectedPage><PlansPage /></ProtectedPage>} />
         <Route path="/app/focus" element={<ProtectedPage><FocusPage /></ProtectedPage>} />
         <Route path="/app/assistant" element={<ProtectedPage><AssistantPage /></ProtectedPage>} />
+        <Route path="/app/quizzes" element={<ProtectedPage><QuizzesPage /></ProtectedPage>} />
+        <Route path="/app/reports" element={<ProtectedPage><WeeklyReportPage /></ProtectedPage>} />
         <Route path="/app/analytics" element={<ProtectedPage><AnalyticsPage /></ProtectedPage>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

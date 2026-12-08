@@ -15,9 +15,14 @@ import { Examination } from './models/Examination.js';
 import { StudyPlan } from './models/StudyPlan.js';
 import { StudyLog } from './models/StudyLog.js';
 import { AIConversation } from './models/AIConversation.js';
+import { Quiz } from './models/Quiz.js';
+import { QuizAttempt } from './models/QuizAttempt.js';
+import { WeeklyReport } from './models/WeeklyReport.js';
 import { generateWithGemini } from './services/gemini.js';
 import { createFallbackPlan } from './services/planner.js';
-import { buildWeeklyBuckets } from './services/analytics.js';
+import { buildWeeklyBuckets, summarizeStudyStreak } from './services/analytics.js';
+import { generateQuizWithGemini, scoreQuiz, summarizeWeakTopic } from './services/quizzes.js';
+import { calculateWeeklyReport, getReportQueryBounds, getWeekRange } from './services/reports.js';
 import { academicProfilePatchSchema, subjectSchema } from './validators/academic.js';
 
 export const app = express();
@@ -31,7 +36,10 @@ app.use('/api/v1/ai', rateLimit({ windowMs: 60_000, limit: 15 }));
 const ok = (res: express.Response, data: unknown, message = 'Operation completed successfully') =>
   res.json({ success: true, message, data });
 
-app.get('/api/v1/health', (_req, res) => ok(res, { status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' }));
+app.get('/api/v1/health', (_req, res) => ok(res, {
+  status: 'ok',
+  database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+}));
 
 const api = express.Router();
 api.use(requireAuth);
@@ -39,7 +47,8 @@ api.use(requireAuth);
 api.get('/users/me', async (_req, res) => ok(res, await UserProfile.findOne({ clerkUserId: res.locals.userId })));
 api.patch('/users/me', async (req, res) => {
   const body = academicProfilePatchSchema.parse(req.body);
-  ok(res, await UserProfile.findOneAndUpdate({ clerkUserId: res.locals.userId }, body, { new: true, upsert: true }));
+  const profile = await UserProfile.findOneAndUpdate({ clerkUserId: res.locals.userId }, body, { new: true, upsert: true });
+  ok(res, profile);
 });
 
 api.post('/onboarding', async (req, res) => {
@@ -74,7 +83,8 @@ api.post('/subjects', async (req, res) => {
     archived: false,
     userId: res.locals.userId,
   };
-  ok(res, await Subject.create(payload), 'Subject added');
+  const subject = await Subject.create(payload);
+  ok(res, subject, 'Subject added');
 });
 api.get('/subjects/:id', async (req, res) => {
   const item = await Subject.findOne({ _id: req.params.id, userId: res.locals.userId });
@@ -97,12 +107,179 @@ api.delete('/subjects/:id', async (req, res) => {
   ok(res, null, 'Subject deleted');
 });
 
+const quizGenerationSchema = z.object({
+  subjectId: z.string().regex(/^[a-f\d]{24}$/i),
+  unitId: z.string().regex(/^[a-f\d]{24}$/i),
+  topicId: z.string().regex(/^[a-f\d]{24}$/i),
+  difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
+  questionCount: z.number().int().min(3).max(10).default(5),
+});
+const quizAttemptSchema = z.object({
+  answers: z.array(z.object({
+    questionId: z.string().regex(/^[a-f\d]{24}$/i),
+    selectedOption: z.number().int().min(0).max(3),
+  })).min(1).max(10),
+});
+api.post('/quizzes/generate', async (req, res) => {
+  const body = quizGenerationSchema.parse(req.body);
+  const subject = await Subject.findOne({
+    _id: body.subjectId,
+    userId: res.locals.userId,
+    archived: { $ne: true },
+  });
+  if (!subject) throw new AppError(404, 'Subject not found', 'NOT_FOUND');
+  const unit = subject.units.find(item => String(item._id) === body.unitId);
+  const topic = unit?.topics.find(item => String(item._id) === body.topicId);
+  if (!unit || !topic) throw new AppError(404, 'Syllabus topic not found', 'NOT_FOUND');
+
+  let questions;
+  try {
+    questions = await generateQuizWithGemini({
+      subject: subject.name,
+      unit: unit.title,
+      topic: topic.title,
+      difficulty: body.difficulty,
+      questionCount: body.questionCount,
+    });
+  } catch (error) {
+    console.error('Quiz generation failed', {
+      name: error instanceof Error ? error.name : 'UnknownError',
+      message: error instanceof Error ? error.message.slice(0, 300) : 'Unknown provider error',
+    });
+    throw new AppError(503, 'A quiz could not be generated right now. Please try again later.', 'QUIZ_GENERATION_FAILED');
+  }
+
+  const quiz = await Quiz.create({
+    userId: res.locals.userId,
+    subjectId: subject._id,
+    subjectNameSnapshot: subject.name,
+    unitId: unit._id,
+    unitNameSnapshot: unit.title,
+    topicId: topic._id,
+    topicNameSnapshot: topic.title,
+    difficulty: body.difficulty,
+    questions,
+  });
+  ok(res, {
+    quizId: quiz._id,
+    subjectName: quiz.subjectNameSnapshot,
+    unitName: quiz.unitNameSnapshot,
+    topicName: quiz.topicNameSnapshot,
+    questions: quiz.questions.map(question => ({
+      questionId: question._id,
+      prompt: question.prompt,
+      options: question.options,
+      difficulty: question.difficulty,
+    })),
+  }, 'Quiz generated');
+});
+api.post('/quizzes/:id/attempts', async (req, res) => {
+  const body = quizAttemptSchema.parse(req.body);
+  const quiz = await Quiz.findOne({ _id: req.params.id, userId: res.locals.userId });
+  if (!quiz) throw new AppError(404, 'Quiz not found', 'NOT_FOUND');
+  let result;
+  try {
+    result = scoreQuiz(quiz.questions.map(question => ({
+      id: String(question._id),
+      prompt: question.prompt,
+      options: question.options,
+      correctOption: question.correctOption,
+      explanation: question.explanation,
+      difficulty: question.difficulty,
+    })), body.answers);
+  } catch (error) {
+    throw new AppError(400, error instanceof Error ? error.message : 'Invalid quiz answers', 'INVALID_QUIZ_ANSWERS');
+  }
+
+  const previousAttempts = await QuizAttempt.find({
+    userId: res.locals.userId,
+    topicId: quiz.topicId,
+  }).sort({ submittedAt: -1 }).limit(4).select('accuracyPercent').lean();
+  const topicSummary = summarizeWeakTopic([
+    { accuracyPercent: result.accuracyPercent },
+    ...previousAttempts.map(attempt => ({ accuracyPercent: attempt.accuracyPercent })),
+  ]);
+  const attempt = await QuizAttempt.create({
+    userId: res.locals.userId,
+    quizId: quiz._id,
+    subjectId: quiz.subjectId,
+    subjectNameSnapshot: quiz.subjectNameSnapshot,
+    unitId: quiz.unitId,
+    unitNameSnapshot: quiz.unitNameSnapshot,
+    topicId: quiz.topicId,
+    topicNameSnapshot: quiz.topicNameSnapshot,
+    answers: result.answers.map(answer => ({
+      questionId: answer.questionId,
+      selectedOption: answer.selectedOption,
+      correctOption: answer.correctOption,
+      isCorrect: answer.isCorrect,
+      explanation: answer.explanation,
+    })),
+    score: result.score,
+    totalQuestions: result.totalQuestions,
+    accuracyPercent: result.accuracyPercent,
+    weakTopic: topicSummary.isWeak,
+  });
+  ok(res, {
+    attemptId: attempt._id,
+    score: attempt.score,
+    totalQuestions: attempt.totalQuestions,
+    accuracyPercent: attempt.accuracyPercent,
+    weakTopic: attempt.weakTopic,
+    recentAttempts: topicSummary.attempts,
+    recentAverageAccuracy: topicSummary.averageAccuracy,
+    answers: result.answers,
+  }, 'Quiz submitted');
+});
+api.get('/quizzes/history', async (req, res) => {
+  const query = z.object({
+    subjectId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    topicId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  }).parse(req.query);
+  const attempts = await QuizAttempt.find({
+    userId: res.locals.userId,
+    ...(query.subjectId ? { subjectId: query.subjectId } : {}),
+    ...(query.topicId ? { topicId: query.topicId } : {}),
+  }).sort({ submittedAt: -1 }).limit(100).select('-answers.correctOption -answers.explanation');
+  ok(res, attempts);
+});
+api.get('/quizzes/weak-topics', async (_req, res) => {
+  const attempts = await QuizAttempt.find({ userId: res.locals.userId })
+    .sort({ submittedAt: -1 }).limit(500)
+    .select('subjectId subjectNameSnapshot unitId unitNameSnapshot topicId topicNameSnapshot accuracyPercent submittedAt')
+    .lean();
+  const grouped = new Map<string, typeof attempts>();
+  for (const attempt of attempts) {
+    const key = String(attempt.topicId);
+    const group = grouped.get(key) ?? [];
+    if (group.length < 5) group.push(attempt);
+    grouped.set(key, group);
+  }
+  const weakTopics = [...grouped.values()].flatMap(topicAttempts => {
+    const summary = summarizeWeakTopic(topicAttempts);
+    if (!summary.isWeak) return [];
+    const latest = topicAttempts[0];
+    if (!latest) return [];
+    return [{
+      subjectId: latest.subjectId,
+      subjectName: latest.subjectNameSnapshot,
+      unitId: latest.unitId,
+      unitName: latest.unitNameSnapshot,
+      topicId: latest.topicId,
+      topicName: latest.topicNameSnapshot,
+      ...summary,
+    }];
+  });
+  ok(res, weakTopics);
+});
+
 const examSchema = z.object({ title: z.string().min(1), date: z.coerce.date().refine((date) => date >= new Date(new Date().toDateString()), 'Examination date cannot be in the past'), subjectIds: z.array(z.string()).optional(), syllabusTopics: z.array(z.string()).optional(), notes: z.string().optional() });
 api.get('/exams', async (_req, res) => ok(res, await Examination.find({ userId: res.locals.userId }).sort({ date: 1 })));
 api.post('/exams', async (req, res) => {
   const body = examSchema.parse(req.body);
   const payload = { title: body.title, date: body.date, subjectIds: body.subjectIds ?? [], syllabusTopics: body.syllabusTopics ?? [], notes: body.notes ?? '', userId: res.locals.userId };
-  ok(res, await Examination.create(payload), 'Examination added');
+  const exam = await Examination.create(payload);
+  ok(res, exam, 'Examination added');
 });
 api.get('/exams/:id', async (req, res) => {
   const item = await Examination.findOne({ _id: req.params.id, userId: res.locals.userId });
@@ -168,7 +345,8 @@ api.post('/sessions', async (req, res) => {
   const payload: Record<string, unknown> = { startedAt: body.startedAt, endedAt: body.endedAt, actualDurationMinutes: body.actualDurationMinutes, notes: body.notes ?? '', userId: res.locals.userId };
   if (body.subjectId) payload.subjectId = body.subjectId;
   if (body.planSessionId) payload.planSessionId = body.planSessionId;
-  ok(res, await StudyLog.create(payload), 'Study session logged');
+  const log = await StudyLog.create(payload);
+  ok(res, log, 'Study session logged');
 });
 api.get('/sessions', async (_req, res) => ok(res, await StudyLog.find({ userId: res.locals.userId }).sort({ startedAt: -1 }).limit(100)));
 api.get('/sessions/history', async (_req, res) => ok(res, await StudyLog.find({ userId: res.locals.userId }).sort({ startedAt: -1 }).limit(500)));
@@ -212,11 +390,15 @@ api.post('/ai/chat', async (req, res) => {
 });
 
 api.get('/analytics/summary', async (_req, res) => {
-  const logs = await StudyLog.find({ userId: res.locals.userId });
-  const plans = await StudyPlan.find({ userId: res.locals.userId });
+  const [logs, plans, profile] = await Promise.all([
+    StudyLog.find({ userId: res.locals.userId }),
+    StudyPlan.find({ userId: res.locals.userId }),
+    UserProfile.findOne({ clerkUserId: res.locals.userId }).select('timezone'),
+  ]);
+  const streak = summarizeStudyStreak(logs, new Date(), profile?.timezone || 'UTC');
   const completedSessions = plans.flatMap((plan) => plan.sessions).filter((session) => session.status === 'completed').length;
   const totalMinutes = logs.reduce((sum, log) => sum + log.actualDurationMinutes, 0);
-  ok(res, { totalStudyMinutes: totalMinutes, completedSessions, totalLogs: logs.length, activePlans: plans.filter((plan) => plan.status === 'active').length });
+  ok(res, { totalStudyMinutes: totalMinutes, completedSessions, totalLogs: logs.length, activePlans: plans.filter((plan) => plan.status === 'active').length, ...streak });
 });
 api.get('/analytics/weekly', async (_req, res) => {
   const now = new Date();
@@ -240,6 +422,58 @@ api.get('/analytics/subjects', async (_req, res) => {
     totals.set(id, current);
   });
   ok(res, [...totals.values()]);
+});
+
+api.get('/reports/weekly', async (req, res) => {
+  const query = z.object({ weekStart: z.string().optional() }).parse(req.query);
+  const profile = await UserProfile.findOne({ clerkUserId: res.locals.userId }).select('timezone').lean();
+  const timezone = profile?.timezone || 'UTC';
+  let range: ReturnType<typeof getWeekRange>;
+  try {
+    range = getWeekRange(new Date(), timezone, query.weekStart);
+  } catch (error) {
+    throw new AppError(400, error instanceof Error ? error.message : 'Invalid report week', 'INVALID_REPORT_WEEK');
+  }
+
+  const bounds = getReportQueryBounds(range.weekStart, range.weekEnd);
+  const [plans, logs, subjects, weeklyAttempts, recentAttempts, exams] = await Promise.all([
+    StudyPlan.find({
+      userId: res.locals.userId,
+      status: 'active',
+      startDate: { $lte: range.weekEnd },
+      endDate: { $gte: range.weekStart },
+    }).sort({ createdAt: -1 }).lean(),
+    StudyLog.find({
+      userId: res.locals.userId,
+      startedAt: { $gte: bounds.start, $lte: bounds.end },
+    }).select('startedAt actualDurationMinutes').lean(),
+    Subject.find({ userId: res.locals.userId, archived: { $ne: true } })
+      .select('name priority units').lean(),
+    QuizAttempt.find({
+      userId: res.locals.userId,
+      submittedAt: { $gte: bounds.start, $lte: bounds.end },
+    }).select('subjectId subjectNameSnapshot unitId unitNameSnapshot topicId topicNameSnapshot accuracyPercent score totalQuestions submittedAt').lean(),
+    QuizAttempt.find({ userId: res.locals.userId }).sort({ submittedAt: -1 }).limit(500)
+      .select('subjectId subjectNameSnapshot unitId unitNameSnapshot topicId topicNameSnapshot accuracyPercent score totalQuestions submittedAt').lean(),
+    Examination.find({ userId: res.locals.userId }).select('title date subjectIds').lean(),
+  ]);
+  const reportData = calculateWeeklyReport({
+    ...range,
+    timezone,
+    plans,
+    logs,
+    subjects,
+    attempts: weeklyAttempts,
+    recentAttempts,
+    exams,
+  });
+  const report = await WeeklyReport.findOneAndUpdate(
+    { userId: res.locals.userId, weekStart: range.weekStart },
+    { ...reportData, userId: res.locals.userId, generatedAt: new Date() },
+    { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true },
+  ).lean();
+  if (!report) throw new Error('Weekly report could not be persisted');
+  ok(res, report);
 });
 
 app.use('/api/v1', api);

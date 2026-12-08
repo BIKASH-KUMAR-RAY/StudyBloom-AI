@@ -12,7 +12,9 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 - **Study plans:** Generate a one-week schedule based on study profile, available days, study time, subjects, and exams. Mark plan sessions complete or pending.
 - **Focus timer:** Start with 25 minutes or set a custom duration from 1 to 1,440 minutes. Pause, resume, and reset it. Timer state is saved in browser storage for the signed-in user, so it survives navigation and refresh on that browser. Completed sessions are recorded by the API.
 - **AI study assistant:** Ask for explanations, revision help, quizzes, or study strategies. Replies render Markdown for readability. The latest conversation is stored by the API and restored when the assistant is reopened or reloaded.
-- **Analytics:** Review total study time, completed sessions, activity by day for the current seven-day period, and study time by subject. Refresh the page data with the Analytics refresh button.
+- **Topic quizzes:** Generate multiple-choice quizzes for structured syllabus topics. The server stores correct answers privately, scores submissions, returns explanations, and tracks quiz history and repeatedly weak topics.
+- **Weekly report:** Review planned and actual study minutes, completed/incomplete/missed sessions, syllabus completion, quiz performance, weak topics, and deterministic study priorities.
+- **Analytics:** Review total study time, completed sessions, current and longest timezone-aware study streaks, activity by day for the current seven-day period, and study time by subject. Refresh the page data with the Analytics refresh button.
 
 ### Client pages
 
@@ -25,6 +27,8 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 | `/app/plans` | Weekly plans and session completion. |
 | `/app/focus` | Persistent focus timer. |
 | `/app/assistant` | Gemini study assistant. |
+| `/app/quizzes` | Topic quizzes, answer explanations, attempt history, and weak topics. |
+| `/app/reports` | Weekly study and syllabus report with next-week priorities. |
 | `/app/analytics` | Study statistics and charts. |
 
 ## Typical student workflow
@@ -33,8 +37,9 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 2. Add exam dates through the exams API; the dashboard displays upcoming deadlines.
 3. Generate a weekly study plan and review its scheduled sessions.
 4. Study with the plan or focus timer, then mark planned sessions complete.
-5. Review the dashboard and Analytics page to see recorded progress.
-6. Ask the assistant for learning explanations or revision guidance when needed.
+5. Practice with quizzes and review the weekly report to decide what to study next.
+6. Review the dashboard and Analytics page to see recorded progress.
+7. Ask the assistant for learning explanations or revision guidance when needed.
 
 ## How the application works
 
@@ -59,12 +64,12 @@ Browser (React client)
 | Technology | Purpose |
 | --- | --- |
 | React, TypeScript, Vite | Build the interactive, typed client and provide a fast local development/build workflow. |
-| React Router | Route between the dashboard, subjects, plans, focus timer, assistant, and analytics pages. |
+| React Router | Route between the dashboard, subjects, plans, focus timer, assistant, quizzes, reports, and analytics pages. |
 | Axios | Make API requests and attach the Clerk session token. |
 | Clerk | Provide user sign-in and identity for protected data. |
 | Node.js, Express, TypeScript | Run the REST API and its middleware. |
 | Zod | Validate environment settings, request data, and generated plan content. |
-| MongoDB, Mongoose | Persist user profiles, subjects, exams, study plans, session logs, and AI conversations. |
+| MongoDB, Mongoose | Persist user profiles, subjects, exams, study plans, session logs, quizzes, reports, and AI conversations. |
 | Google Gemini (`@google/genai`) | Generate study plans and answer assistant questions. |
 | Recharts, Motion, React Markdown | Display analytics, animate interface elements, and format assistant replies. |
 | Helmet, CORS, express-rate-limit | Add standard HTTP security headers, control client access, and limit AI requests. |
@@ -83,6 +88,8 @@ Browser (React client)
 - **Examination:** Title, date, linked subjects/topics, and notes.
 - **Study plan:** Date range, AI/fallback source, status, and scheduled sessions.
 - **Study log:** Start/end times, duration, optional subject/plan links, and notes.
+- **Quiz and quiz attempt:** Private generated answer keys and user-scoped submitted answers, scores, topic snapshots, and timestamps.
+- **Weekly report:** User-scoped persisted report snapshots, including weekly activity, current syllabus progress, quiz performance, and revision priorities.
 - **AI conversation:** User and assistant messages.
 
 Each record is associated with a user ID. The focus timer's active state is kept in local browser storage, not synchronized across devices.
@@ -107,7 +114,11 @@ Protected endpoints are under `/api/v1`. Except for `GET /health`, requests requ
 | `/sessions`, `/sessions/history` | `GET`; `/sessions` also supports `POST` | Record and retrieve study sessions. |
 | `/ai/conversation` | `GET` | Retrieve the signed-in user's latest AI conversation. |
 | `/ai/chat` | `POST` | Ask the Gemini study assistant a question and continue a conversation. |
-| `/analytics/summary`, `/analytics/weekly`, `/analytics/subjects` | `GET` | Retrieve study totals and activity summaries. |
+| `/quizzes/generate` | `POST` | Generate a topic quiz without exposing correct answers before submission. |
+| `/quizzes/:id/attempts` | `POST` | Score a quiz on the server and return explanations. |
+| `/quizzes/history`, `/quizzes/weak-topics` | `GET` | Retrieve quiz history and repeated low-accuracy topics. |
+| `/reports/weekly` | `GET` | Retrieve the current Monday–Sunday report; accepts an optional Monday `weekStart=YYYY-MM-DD`. |
+| `/analytics/summary`, `/analytics/weekly`, `/analytics/subjects` | `GET` | Retrieve study totals, current and longest study streaks, and activity summaries. |
 
 ## Run locally
 
@@ -162,7 +173,7 @@ client/                 React/Vite application and UI tests
 server/                 Express API
   src/app.ts             API routes and middleware setup
   src/models/            Mongoose data models
-  src/services/          Gemini, fallback planning, and analytics logic
+  src/services/          Gemini, fallback planning, analytics, and reports
   src/middleware/        Authentication and error handling
 docs/architecture.md    High-level system diagram
 .env.example             Environment variable reference

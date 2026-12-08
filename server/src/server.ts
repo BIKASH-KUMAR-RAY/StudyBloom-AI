@@ -10,7 +10,17 @@ async function start() {
   if (env.MONGODB_URI) {
     await mongoose.connect(env.MONGODB_URI);
   }
-  app.listen(env.PORT, () => console.log(`StudyBloom server listening on port ${env.PORT}`));
+  const server = app.listen(env.PORT, () => console.log(`StudyBloom server listening on port ${env.PORT}`));
+  const shutdown = () => {
+    server.close(() => {
+      void mongoose.disconnect().catch((error: unknown) => {
+        console.error('Failed to close database connection:', error instanceof Error ? error.message : 'Unknown shutdown error');
+        process.exitCode = 1;
+      });
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 start().catch((error) => {

@@ -50,6 +50,25 @@ describe('StudyBloom landing page', () => {
     expect(screen.getByRole('heading', { name: 'Welcome to StudyBloom' })).toBeInTheDocument();
   });
 
+  it('shows current and longest study streaks on the dashboard', async () => {
+    authState.isSignedIn = true;
+    authState.userId = 'dashboard-test-user';
+    apiGet.mockImplementation(async (path: string) => {
+      if (path === '/analytics/summary') {
+        return { data: { data: { totalStudyMinutes: 90, completedSessions: 2, currentStreakDays: 4, longestStreakDays: 8 } } };
+      }
+      if (path === '/plans') return { data: { data: [] } };
+      return { data: { data: [] } };
+    });
+    window.history.replaceState({}, '', '/app');
+    render(<App />);
+
+    expect(await screen.findByText('Current streak')).toBeInTheDocument();
+    expect(screen.getByText('4 days')).toBeInTheDocument();
+    expect(screen.getByText('Longest streak')).toBeInTheDocument();
+    expect(screen.getByText('8 days')).toBeInTheDocument();
+  });
+
   it('saves an engineering academic profile', async () => {
     authState.isSignedIn = true;
     authState.userId = 'profile-test-user';
@@ -133,6 +152,124 @@ describe('StudyBloom landing page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Archive' }));
 
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/subjects/subject-2', { archived: true }));
+  });
+
+  it('generates a topic quiz and submits answers for server-side scoring', async () => {
+    authState.isSignedIn = true;
+    authState.userId = 'quiz-test-user';
+    apiGet.mockImplementation(async (path: string) => {
+      if (path === '/subjects') return { data: { data: [{
+        _id: 'subject-3',
+        name: 'Computer Networks',
+        difficulty: 'medium',
+        preparationLevel: 3,
+        targetLevel: 5,
+        priority: 'medium',
+        targetWeeklyHours: 5,
+        topics: [],
+        units: [{
+          _id: 'unit-3',
+          title: 'Transport Layer',
+          order: 0,
+          topics: [{ _id: 'topic-3', title: 'TCP handshake', difficulty: 'medium', estimatedMinutes: 30, completed: false }],
+        }],
+      }] } };
+      return { data: { data: [] } };
+    });
+    apiPost.mockImplementation(async (path: string) => path === '/quizzes/generate'
+      ? { data: { data: {
+          quizId: 'quiz-3',
+          questions: [{
+            questionId: 'question-3',
+            prompt: 'What does SYN initiate?',
+            options: ['A connection', 'A checksum', 'A route', 'A timeout'],
+            difficulty: 'medium',
+          }],
+        } } }
+      : { data: { data: {
+          score: 1,
+          totalQuestions: 1,
+          accuracyPercent: 100,
+          weakTopic: false,
+          recentAttempts: 1,
+          recentAverageAccuracy: 100,
+          answers: [{
+            questionId: 'question-3',
+            prompt: 'What does SYN initiate?',
+            options: ['A connection', 'A checksum', 'A route', 'A timeout'],
+            selectedOption: 0,
+            correctOption: 0,
+            isCorrect: true,
+            explanation: 'SYN begins the TCP connection handshake.',
+          }],
+        } } });
+    window.history.replaceState({}, '', '/app/quizzes');
+    render(<App />);
+
+    fireEvent.change(await screen.findByLabelText('Subject'), { target: { value: 'subject-3' } });
+    fireEvent.change(screen.getByLabelText('Unit'), { target: { value: 'unit-3' } });
+    fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'topic-3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate quiz' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /A connection/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }));
+
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/quizzes/generate', expect.objectContaining({
+      subjectId: 'subject-3',
+      unitId: 'unit-3',
+      topicId: 'topic-3',
+    })));
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/quizzes/quiz-3/attempts', {
+      answers: [{ questionId: 'question-3', selectedOption: 0 }],
+    }));
+    expect(await screen.findByText(/SYN begins the TCP connection handshake/)).toBeInTheDocument();
+  });
+
+  it('displays the computed weekly study report', async () => {
+    authState.isSignedIn = true;
+    authState.userId = 'report-test-user';
+    apiGet.mockResolvedValue({ data: { data: {
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      plannedMinutes: 120,
+      actualMinutes: 90,
+      completedTasks: 2,
+      incompleteTasks: 1,
+      missedSessions: 1,
+      subjects: [{
+        subjectId: 'subject-report',
+        name: 'Computer Networks',
+        units: [{
+          unitId: 'unit-report',
+          title: 'Transport Layer',
+          totalTopics: 2,
+          completedTopics: 1,
+          topics: [],
+        }],
+      }],
+      quizPerformance: { attempts: 2, correctAnswers: 6, totalQuestions: 10, averageAccuracy: 60 },
+      weakTopics: [{
+        topicId: 'topic-report',
+        topicName: 'Congestion control',
+        unitName: 'Transport Layer',
+        subjectName: 'Computer Networks',
+        attempts: 2,
+        averageAccuracy: 50,
+      }],
+      nextWeekPriorities: [{
+        topicId: 'topic-report',
+        topicName: 'Congestion control',
+        unitName: 'Transport Layer',
+        subjectName: 'Computer Networks',
+        priority: 'high',
+        reason: 'Recent quiz accuracy is 50% across 2 attempts.',
+      }],
+    } } });
+    window.history.replaceState({}, '', '/app/reports');
+    render(<App />);
+
+    expect(await screen.findByText('1h 30m')).toBeInTheDocument();
+    expect(screen.getAllByText('Congestion control')).toHaveLength(2);
+    expect(screen.getByText('Recent quiz accuracy is 50% across 2 attempts.')).toBeInTheDocument();
   });
 
   it('restores a custom timer after the focus page is reopened', async () => {
