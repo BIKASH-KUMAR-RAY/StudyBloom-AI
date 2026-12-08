@@ -1,8 +1,12 @@
+import { setServers } from 'node:dns';
 import mongoose from 'mongoose';
 import { app } from './app.js';
 import { env } from './config/env.js';
 
 async function start() {
+  if (env.MONGODB_DNS_SERVERS?.length) {
+    setServers(env.MONGODB_DNS_SERVERS);
+  }
   if (env.MONGODB_URI) {
     await mongoose.connect(env.MONGODB_URI);
   }

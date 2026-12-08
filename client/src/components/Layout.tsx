@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { BarChart3, BookOpen, CalendarDays, LayoutDashboard, MessageCircle, TimerReset, Menu, Sparkles } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarDays, GraduationCap, LayoutDashboard, MessageCircle, TimerReset, Menu, Sparkles } from 'lucide-react';
 import { UserButton } from '@clerk/react';
 
 const links = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/app/profile', label: 'Academic profile', icon: GraduationCap },
   { to: '/app/subjects', label: 'Subjects', icon: BookOpen },
   { to: '/app/plans', label: 'Study Plan', icon: CalendarDays },
   { to: '/app/focus', label: 'Focus Timer', icon: TimerReset },

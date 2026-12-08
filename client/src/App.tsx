@@ -1,13 +1,13 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import axios from 'axios';
 import { SignInButton, SignUpButton, useAuth } from '@clerk/react';
-import { ArrowRight, BookOpen, CalendarDays, Check, Clock3, GraduationCap, Menu, Play, Sparkles, Target, X } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarDays, Check, Clock3, GraduationCap, Menu, Play, RefreshCw, Sparkles, Target, X } from 'lucide-react';
 import { AssistantMessage } from './components/AssistantMessage';
 import { Layout } from './components/Layout';
 import { api } from './services/api';
-import type { Subject, Examination, StudyPlan } from './types';
+import type { AcademicProfile, Subject, Topic, Unit, Examination, StudyPlan } from './types';
 
 function Landing() {
   const [menu, setMenu] = useState(false);
@@ -115,21 +115,343 @@ function SessionCard({ session, onComplete }: { session: StudyPlan['sessions'][n
   return <div className={`session-card ${session.status === 'completed' ? 'completed' : ''}`}><div className="session-time"><strong>{session.startTime}</strong><span>{session.durationMinutes} min</span></div><div className="session-content"><span className={`subject-dot ${session.priority === 'high' ? 'purple' : 'teal'}`} /><div><strong>{session.subjectNameSnapshot}</strong><small>{session.topic}</small></div></div><button className="complete-button" onClick={() => onComplete?.(session)} aria-label="Mark complete">{session.status === 'completed' ? <Check /> : null}</button></div>;
 }
 
+const academicDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+const emptyAcademicProfile: AcademicProfile = {
+  name: '',
+  institution: '',
+  branch: '',
+  academicYear: 1,
+  currentSemester: 1,
+  curriculum: '',
+  dailyStudyHours: 2,
+  preferredStudyTime: 'morning',
+  availableDays: [],
+  timezone: 'UTC',
+  academicGoals: '',
+};
+
+function AcademicProfilePage() {
+  const [profile, setProfile] = useState<AcademicProfile>(emptyAcademicProfile);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loadError, setLoadError] = useState(false);
+
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await api.get('/users/me');
+      const saved = response.data.data;
+      setLoadError(false);
+      if (saved) {
+        setProfile(current => ({
+          ...current,
+          ...saved,
+          institution: saved.institution ?? '',
+          branch: saved.branch ?? '',
+          academicYear: saved.academicYear ?? 1,
+          currentSemester: saved.currentSemester ?? 1,
+          curriculum: saved.curriculum ?? '',
+          availableDays: saved.availableDays ?? [],
+        }));
+      }
+      setError('');
+    } catch {
+      setLoadError(true);
+      setError('Could not load your academic profile. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    let active = true;
+    api.get('/users/me').then(response => {
+      if (!active) return;
+      const saved = response.data.data;
+      if (saved) {
+        setProfile(current => ({
+          ...current,
+          ...saved,
+          institution: saved.institution ?? '',
+          branch: saved.branch ?? '',
+          academicYear: saved.academicYear ?? 1,
+          currentSemester: saved.currentSemester ?? 1,
+          curriculum: saved.curriculum ?? '',
+          availableDays: saved.availableDays ?? [],
+        }));
+      }
+      setLoadError(false);
+    }).catch(() => {
+      if (!active) return;
+      setLoadError(true);
+      setError('Could not load your academic profile. Please try again.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const toggleDay = (day: string) => {
+    setProfile(current => ({
+      ...current,
+      availableDays: current.availableDays.includes(day)
+        ? current.availableDays.filter(value => value !== day)
+        : [...current.availableDays, day],
+    }));
+  };
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await api.patch('/users/me', profile);
+      setProfile(current => ({ ...current, ...response.data.data }));
+      setNotice('Academic profile saved.');
+    } catch {
+      setError('Could not save your academic profile. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <Layout><div className="dashboard">
+    <PageHeader title="Academic profile" subtitle="Set your engineering context and study availability" />
+    {loading ? <div className="chart-message">Loading your profile…</div> : loadError ? <div className="empty-state large"><p role="alert">{error}</p><button className="button secondary" onClick={() => void loadProfile()}>Retry</button></div> : <form className="panel academic-profile-form" onSubmit={save}>
+      {error && <div className="form-message error" role="alert">{error}</div>}
+      {notice && <div className="form-message success" role="status">{notice}</div>}
+      <div className="profile-section">
+        <div><span className="profile-section-label">Your academic context</span><h2>Student details</h2></div>
+        <div className="form-grid">
+          <label>Full name<input value={profile.name} onChange={event => setProfile({ ...profile, name: event.target.value })} maxLength={120} /></label>
+          <label>University or institution<input value={profile.institution} onChange={event => setProfile({ ...profile, institution: event.target.value })} maxLength={160} /></label>
+          <label>Engineering branch<input list="engineering-branches" value={profile.branch} onChange={event => setProfile({ ...profile, branch: event.target.value })} maxLength={120} placeholder="Choose or enter a branch" /><datalist id="engineering-branches">{['Computer Science', 'Information Science', 'Electronics and Communication', 'Electrical Engineering', 'Mechanical Engineering', 'Civil Engineering', 'Other'].map(branch => <option key={branch} value={branch} />)}</datalist></label>
+          <label>Curriculum / regulation<input value={profile.curriculum} onChange={event => setProfile({ ...profile, curriculum: event.target.value })} maxLength={120} placeholder="e.g. 2022 regulation" /></label>
+          <label>Academic year<input type="number" min="1" max="8" value={profile.academicYear} onChange={event => setProfile({ ...profile, academicYear: Number(event.target.value) })} /></label>
+          <label>Current semester<input type="number" min="1" max="12" value={profile.currentSemester} onChange={event => setProfile({ ...profile, currentSemester: Number(event.target.value) })} /></label>
+        </div>
+      </div>
+      <div className="profile-section">
+        <div><span className="profile-section-label">Planning preferences</span><h2>Study availability</h2></div>
+        <div className="form-grid">
+          <label>Daily available study hours<input type="number" min="0" max="24" step="0.5" value={profile.dailyStudyHours} onChange={event => setProfile({ ...profile, dailyStudyHours: Number(event.target.value) })} /></label>
+          <label>Preferred study time<select value={profile.preferredStudyTime} onChange={event => setProfile({ ...profile, preferredStudyTime: event.target.value })}><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label>
+          <label>Timezone<input value={profile.timezone} onChange={event => setProfile({ ...profile, timezone: event.target.value })} maxLength={100} /></label>
+          <label>Academic goals<input value={profile.academicGoals} onChange={event => setProfile({ ...profile, academicGoals: event.target.value })} maxLength={2000} /></label>
+        </div>
+        <fieldset className="available-days"><legend>Available study days</legend><div>{academicDays.map(day => <label key={day}><input type="checkbox" checked={profile.availableDays.includes(day)} onChange={() => toggleDay(day)} />{day}</label>)}</div></fieldset>
+      </div>
+      <div className="profile-actions"><button className="button primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button></div>
+    </form>}
+  </div></Layout>;
+}
+
+type SubjectDraft = {
+  name: string;
+  description: string;
+  semesterNumber: number;
+  difficulty: Subject['difficulty'];
+  preparationLevel: number;
+  targetLevel: number;
+  priority: Subject['priority'];
+  targetWeeklyHours: number;
+  topics: string[];
+  units: Unit[];
+};
+
+function createSubjectDraft(subject?: Subject, currentSemester = 1): SubjectDraft {
+  return {
+    name: subject?.name ?? '',
+    description: subject?.description ?? '',
+    semesterNumber: subject?.semesterNumber ?? currentSemester,
+    difficulty: subject?.difficulty ?? 'medium',
+    preparationLevel: subject?.preparationLevel ?? 3,
+    targetLevel: subject?.targetLevel ?? 5,
+    priority: subject?.priority ?? 'medium',
+    targetWeeklyHours: subject?.targetWeeklyHours ?? 5,
+    topics: subject?.topics ?? [],
+    units: (subject?.units ?? []).map(unit => ({ ...unit, topics: unit.topics.map(topic => ({ ...topic })) })),
+  };
+}
+
+function moveItem<T>(items: T[], index: number, direction: -1 | 1) {
+  const target = index + direction;
+  if (target < 0 || target >= items.length) return items;
+  const next = [...items];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
+}
+
 function SubjectsPage() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', difficulty: 'medium', preparationLevel: 3, targetLevel: 5, priority: 'medium', targetWeeklyHours: 5, topics: '' });
-  const load = () => api.get('/subjects').then(r => setSubjects(r.data.data));
-  useEffect(() => { load(); }, []);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await api.post('/subjects', { ...form, topics: form.topics.split(',').map(t => t.trim()).filter(Boolean) });
-    setOpen(false); setForm({ name: '', difficulty: 'medium', preparationLevel: 3, targetLevel: 5, priority: 'medium', targetWeeklyHours: 5, topics: '' }); load();
+  const [editor, setEditor] = useState<{ id: string | null; draft: SubjectDraft } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [currentSemester, setCurrentSemester] = useState(1);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [subjectsResponse, profileResponse] = await Promise.all([
+        api.get('/subjects?includeArchived=true'),
+        api.get('/users/me'),
+      ]);
+      setSubjects(subjectsResponse.data.data);
+      setCurrentSemester(profileResponse.data.data?.currentSemester ?? 1);
+      setError('');
+    } catch {
+      setError('Could not load subjects. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.get('/subjects?includeArchived=true'),
+      api.get('/users/me'),
+    ]).then(([subjectsResponse, profileResponse]) => {
+      if (!active) return;
+      setSubjects(subjectsResponse.data.data);
+      setCurrentSemester(profileResponse.data.data?.currentSemester ?? 1);
+      setError('');
+    }).catch(() => {
+      if (active) setError('Could not load subjects. Please try again.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const updateDraft = (changes: Partial<SubjectDraft>) => {
+    setEditor(current => current ? { ...current, draft: { ...current.draft, ...changes } } : current);
   };
-  const remove = async (id: string) => { await api.delete(`/subjects/${id}`); load(); };
-  return <Layout><div className="dashboard"><PageHeader title="Subjects" subtitle="Manage what you are learning" action={<button className="button primary" onClick={() => setOpen(true)}>+ Add subject</button>} />
-    {subjects.length ? <div className="subject-grid">{subjects.map((subject, i) => <article className={`subject-card tone-${i % 4}`} key={subject._id}><div className="subject-top"><span className="subject-icon"><BookOpen /></span><button onClick={() => remove(subject._id)}>Remove</button></div><h2>{subject.name}</h2><p>{subject.topics.slice(0,3).join(' · ') || 'No topics added'}</p><div className="level-row"><span>Preparation</span><strong>{subject.preparationLevel}/5</strong></div><div className="progress-track"><i style={{ width: `${subject.preparationLevel * 20}%` }} /></div></article>)}</div> : <div className="empty-state large"><BookOpen /><h3>Add your first subject</h3><p>Subjects help StudyBloom personalize your learning plan.</p><button className="button primary" onClick={() => setOpen(true)}>Add subject</button></div>}
-    {open && <div className="modal-backdrop"><motion.form initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="modal" onSubmit={submit}><div className="modal-head"><h2>Add a subject</h2><button type="button" onClick={() => setOpen(false)}><X /></button></div><label>Subject name<input required value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><div className="form-grid"><label>Difficulty<select value={form.difficulty} onChange={e => setForm({ ...form, difficulty: e.target.value as typeof form.difficulty })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label><label>Priority<select value={form.priority} onChange={e => setForm({ ...form, priority: e.target.value as typeof form.priority })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div><label>Preparation level (1–5)<input type="range" min="1" max="5" value={form.preparationLevel} onChange={e => setForm({ ...form, preparationLevel: Number(e.target.value) })} /></label><label>Topics, separated by commas<input value={form.topics} onChange={e => setForm({ ...form, topics: e.target.value })} /></label><button className="button primary full" type="submit">Save subject</button></motion.form></div>}
+
+  const updateUnit = (unitIndex: number, changes: Partial<Unit>) => {
+    if (!editor) return;
+    updateDraft({ units: editor.draft.units.map((unit, index) => index === unitIndex ? { ...unit, ...changes } : unit) });
+  };
+
+  const updateTopic = (unitIndex: number, topicIndex: number, changes: Partial<Topic>) => {
+    if (!editor) return;
+    updateDraft({
+      units: editor.draft.units.map((unit, index) => index === unitIndex
+        ? { ...unit, topics: unit.topics.map((topic, topicPosition) => topicPosition === topicIndex ? { ...topic, ...changes } : topic) }
+        : unit),
+    });
+  };
+
+  const saveSubject = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editor) return;
+    setSaving(true);
+    setError('');
+    try {
+      const payload = {
+        ...editor.draft,
+        units: editor.draft.units.map((unit, order) => ({
+          ...unit,
+          order,
+          topics: unit.topics,
+        })),
+      };
+      if (editor.id) await api.patch(`/subjects/${editor.id}`, payload);
+      else await api.post('/subjects', payload);
+      setEditor(null);
+      await load();
+    } catch {
+      setError('Could not save this subject and syllabus. Check the fields and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleArchive = async (subject: Subject) => {
+    setError('');
+    try {
+      await api.patch(`/subjects/${subject._id}`, { archived: !subject.archived });
+      await load();
+    } catch {
+      setError(`Could not ${subject.archived ? 'restore' : 'archive'} ${subject.name}. Please try again.`);
+    }
+  };
+
+  const updateUnits = (units: Unit[]) => updateDraft({ units });
+  const activeSubjects = subjects.filter(subject => !subject.archived);
+  const archivedSubjects = subjects.filter(subject => subject.archived);
+  const semesters = [...new Set(activeSubjects.map(subject => subject.semesterNumber ?? 1))].sort((a, b) => a - b);
+  const renderSubject = (subject: Subject, index: number) => {
+    const units = subject.units ?? [];
+    const topicCount = units.reduce((total, unit) => total + unit.topics.length, 0);
+    const completedCount = units.reduce((total, unit) => total + unit.topics.filter(topic => topic.completed).length, 0);
+    const progress = topicCount ? Math.round((completedCount / topicCount) * 100) : 0;
+    return <article className={`subject-card tone-${index % 4} ${subject.archived ? 'subject-archived' : ''}`} key={subject._id}>
+      <div className="subject-top"><span className="subject-icon"><BookOpen /></span><span className="semester-badge">Semester {subject.semesterNumber ?? 1}</span></div>
+      <h2>{subject.name}</h2>
+      <p>{units.length ? `${units.length} units · ${topicCount} topics` : subject.topics?.slice(0, 3).join(' · ') || 'No syllabus topics added yet'}</p>
+      {units.length > 0 && <div className="syllabus-preview">{units.map((unit, unitIndex) => <div key={unit._id ?? unitIndex}><strong>{unit.title}</strong><span>{unit.topics.map(topic => topic.title).join(' · ') || 'No topics yet'}</span></div>)}</div>}
+      <div className="level-row"><span>Topic completion</span><strong>{topicCount ? `${completedCount}/${topicCount}` : 'No topics'}</strong></div>
+      <div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
+      <div className="subject-actions">
+        <button className="button secondary small" onClick={() => setEditor({ id: subject._id, draft: createSubjectDraft(subject) })}>Edit syllabus</button>
+        <button className="text-button" onClick={() => void toggleArchive(subject)}>{subject.archived ? 'Restore' : 'Archive'}</button>
+      </div>
+    </article>;
+  };
+
+  return <Layout><div className="dashboard">
+    <PageHeader title="Subjects" subtitle="Organize each semester into subjects, units, and topics" action={<button className="button primary" onClick={() => setEditor({ id: null, draft: createSubjectDraft(undefined, currentSemester) })}>+ Add subject</button>} />
+    {error && <div className="form-message error" role="alert">{error}</div>}
+    {loading ? <div className="chart-message">Loading your syllabus…</div> : subjects.length ? <>
+      {semesters.map(semester => <section className="semester-group" key={semester}>
+        <div className="semester-heading"><span className="profile-section-label">Semester {semester}</span><h2>Subjects and syllabus</h2></div>
+        <div className="subject-grid">{activeSubjects.filter(subject => (subject.semesterNumber ?? 1) === semester).map((subject, index) => renderSubject(subject, index))}</div>
+      </section>)}
+      {activeSubjects.length === 0 && <div className="empty-state large"><BookOpen /><h3>No active subjects</h3><p>Add a subject to start building your semester syllabus.</p><button className="button primary" onClick={() => setEditor({ id: null, draft: createSubjectDraft(undefined, currentSemester) })}>Add subject</button></div>}
+      {archivedSubjects.length > 0 && <section className="archived-subjects"><h2>Archived subjects</h2><div className="subject-grid">{archivedSubjects.map(renderSubject)}</div></section>}
+    </> : <div className="empty-state large"><BookOpen /><h3>Add your first subject</h3><p>Start a structured semester syllabus with units and topics.</p><button className="button primary" onClick={() => setEditor({ id: null, draft: createSubjectDraft(undefined, currentSemester) })}>Add subject</button></div>}
+    {editor && <div className="modal-backdrop">
+      <motion.form initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="modal syllabus-editor" onSubmit={saveSubject}>
+        <div className="modal-head"><h2>{editor.id ? 'Edit subject and syllabus' : 'Add a subject'}</h2><button type="button" aria-label="Close editor" onClick={() => setEditor(null)}><X /></button></div>
+        {error && <div className="form-message error" role="alert">{error}</div>}
+        <label>Subject name<input required maxLength={160} value={editor.draft.name} onChange={event => updateDraft({ name: event.target.value })} /></label>
+        <label>Description<input maxLength={2000} value={editor.draft.description} onChange={event => updateDraft({ description: event.target.value })} /></label>
+        <div className="form-grid">
+          <label>Semester<input type="number" min="1" max="12" value={editor.draft.semesterNumber} onChange={event => updateDraft({ semesterNumber: Number(event.target.value) })} /></label>
+          <label>Difficulty<select value={editor.draft.difficulty} onChange={event => updateDraft({ difficulty: event.target.value as SubjectDraft['difficulty'] })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+          <label>Priority<select value={editor.draft.priority} onChange={event => updateDraft({ priority: event.target.value as SubjectDraft['priority'] })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+          <label>Weekly target (hours)<input type="number" min="0" max="168" step="0.5" value={editor.draft.targetWeeklyHours} onChange={event => updateDraft({ targetWeeklyHours: Number(event.target.value) })} /></label>
+        </div>
+        <label>Preparation level ({editor.draft.preparationLevel}/5)<input type="range" min="1" max="5" value={editor.draft.preparationLevel} onChange={event => updateDraft({ preparationLevel: Number(event.target.value) })} /></label>
+        <label>Target level ({editor.draft.targetLevel}/5)<input type="range" min="1" max="5" value={editor.draft.targetLevel} onChange={event => updateDraft({ targetLevel: Number(event.target.value) })} /></label>
+        <label>Legacy unassigned topics, separated by commas<input value={editor.draft.topics.join(', ')} onChange={event => updateDraft({ topics: event.target.value.split(',').map(topic => topic.trim()).filter(Boolean) })} /></label>
+        <section className="syllabus-editor-units">
+          <div className="syllabus-editor-heading"><div><span className="profile-section-label">Semester syllabus</span><h3>Units and topics</h3></div><button className="button secondary small" type="button" onClick={() => updateUnits([...editor.draft.units, { title: '', order: editor.draft.units.length, topics: [] }])}>+ Add unit</button></div>
+          {editor.draft.units.map((unit, unitIndex) => <div className="unit-editor" key={unit._id ?? `unit-${unitIndex}`}>
+            <div className="unit-editor-title"><strong>Unit {unitIndex + 1}</strong><div><button type="button" aria-label={`Move unit ${unitIndex + 1} up`} disabled={unitIndex === 0} onClick={() => updateUnits(moveItem(editor.draft.units, unitIndex, -1))}>Move up</button><button type="button" aria-label={`Move unit ${unitIndex + 1} down`} disabled={unitIndex === editor.draft.units.length - 1} onClick={() => updateUnits(moveItem(editor.draft.units, unitIndex, 1))}>Move down</button><button type="button" className="text-button danger" onClick={() => updateUnits(editor.draft.units.filter((_, index) => index !== unitIndex))}>Remove</button></div></div>
+            <label>Unit title<input required maxLength={160} value={unit.title} onChange={event => updateUnit(unitIndex, { title: event.target.value })} /></label>
+            {unit.topics.map((topic, topicIndex) => <div className="topic-editor" key={topic._id ?? `topic-${unitIndex}-${topicIndex}`}>
+              <label>Topic title<input required maxLength={200} value={topic.title} onChange={event => updateTopic(unitIndex, topicIndex, { title: event.target.value })} /></label>
+              <div className="topic-editor-controls">
+                <label>Difficulty<select value={topic.difficulty} onChange={event => updateTopic(unitIndex, topicIndex, { difficulty: event.target.value as Topic['difficulty'] })}><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+                <label>Minutes<input type="number" min="1" max="1440" value={topic.estimatedMinutes} onChange={event => updateTopic(unitIndex, topicIndex, { estimatedMinutes: Number(event.target.value) })} /></label>
+                <label className="topic-completed"><input type="checkbox" checked={topic.completed} onChange={event => updateTopic(unitIndex, topicIndex, { completed: event.target.checked })} />Completed</label>
+                <button type="button" aria-label={`Move topic ${topicIndex + 1} up in unit ${unitIndex + 1}`} disabled={topicIndex === 0} onClick={() => updateUnit(unitIndex, { topics: moveItem(unit.topics, topicIndex, -1) })}>↑</button>
+                <button type="button" aria-label={`Move topic ${topicIndex + 1} down in unit ${unitIndex + 1}`} disabled={topicIndex === unit.topics.length - 1} onClick={() => updateUnit(unitIndex, { topics: moveItem(unit.topics, topicIndex, 1) })}>↓</button>
+                <button type="button" className="text-button danger" onClick={() => updateUnit(unitIndex, { topics: unit.topics.filter((_, index) => index !== topicIndex) })}>Remove</button>
+              </div>
+            </div>)}
+            <button type="button" className="text-button add-topic" onClick={() => updateUnit(unitIndex, { topics: [...unit.topics, { title: '', difficulty: 'medium', estimatedMinutes: 30, completed: false }] })}>+ Add topic</button>
+          </div>)}
+          {!editor.draft.units.length && <p className="empty-syllabus">Add a unit, then add its topics. You can reorder both before saving.</p>}
+        </section>
+        <button className="button primary full" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save subject and syllabus'}</button>
+      </motion.form>
+    </div>}
   </div></Layout>;
 }
 
@@ -240,14 +562,59 @@ function FocusPage() {
 
 function AssistantPage() {
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const send = async (text = input) => {
-    if (!text.trim()) return;
-    setMessages(value => [...value, { role: 'user', content: text }]); setInput(''); setLoading(true);
-    try { const r = await api.post('/ai/chat', { message: text }); setMessages(value => [...value, { role: 'assistant', content: r.data.data.message }]); } catch (error) { const apiMessage: unknown = axios.isAxiosError(error) ? error.response?.data?.message : undefined; setMessages(value => [...value, { role: 'assistant', content: typeof apiMessage === 'string' ? apiMessage : 'Could not reach the assistant. Check your connection and try again.' }]); } finally { setLoading(false); }
+  const [loadingConversation, setLoadingConversation] = useState(true);
+  const [conversationError, setConversationError] = useState('');
+  const loadConversation = useCallback(async () => {
+    try {
+      const response = await api.get('/ai/conversation');
+      setConversationId(response.data.data?.conversationId || null);
+      setMessages(response.data.data?.messages || []);
+      setConversationError('');
+    } catch {
+      setConversationError('Could not load your conversation. Please try again.');
+    } finally {
+      setLoadingConversation(false);
+    }
+  }, []);
+  const refreshConversation = () => {
+    setLoadingConversation(true);
+    setConversationError('');
+    void loadConversation();
   };
-  return <Layout><div className="dashboard"><PageHeader title="AI study assistant" subtitle="Ask questions, revise concepts or build a learning strategy" /><div className="chat-layout"><aside className="chat-prompts"><span>Try asking</span>{['Explain this topic from basics','Create revision questions','Give me a short quiz','Suggest my study strategy'].map(prompt => <button key={prompt} onClick={() => send(prompt)}>{prompt}<ArrowRight size={14} /></button>)}</aside><section className="chat-panel"><div className="messages">{messages.length ? messages.map((message, i) => <div className={`message ${message.role}`} key={i}>{message.role === 'assistant' ? <AssistantMessage content={message.content} /> : message.content}</div>) : <div className="chat-welcome"><span><Sparkles /></span><h2>What are you learning?</h2><p>Ask a question and get a clear, student-friendly explanation.</p></div>}{loading && <div className="message assistant"><span className="typing"><i /><i /><i /></span></div>}</div><form className="chat-input" onSubmit={e => { e.preventDefault(); send(); }}><input value={input} onChange={e => setInput(e.target.value)} placeholder="Ask about a subject or topic…" /><button type="submit" disabled={loading || !input.trim()}><ArrowRight /></button></form></section></div></div></Layout>;
+  useEffect(() => { void loadConversation(); }, [loadConversation]);
+  const send = async (text = input) => {
+    if (!text.trim() || loading || loadingConversation) return;
+    setMessages(value => [...value, { role: 'user', content: text }]); setInput(''); setLoading(true);
+    try { const r = await api.post('/ai/chat', { message: text, ...(conversationId ? { conversationId } : {}) }); setConversationId(r.data.data.conversationId); setMessages(value => [...value, { role: 'assistant', content: r.data.data.message }]); } catch (error) { const apiMessage: unknown = axios.isAxiosError(error) ? error.response?.data?.message : undefined; setMessages(value => [...value, { role: 'assistant', content: typeof apiMessage === 'string' ? apiMessage : 'Could not reach the assistant. Check your connection and try again.' }]); } finally { setLoading(false); }
+  };
+  return <Layout>
+    <div className="dashboard">
+      <PageHeader title="AI study assistant" subtitle="Ask questions, revise concepts or build a learning strategy" action={<button className="button secondary" onClick={refreshConversation} disabled={loadingConversation || loading}><RefreshCw size={16} /> Refresh conversation</button>} />
+      <div className="chat-layout">
+        <aside className="chat-prompts">
+          <span>Try asking</span>
+          {['Explain this topic from basics', 'Create revision questions', 'Give me a short quiz', 'Suggest my study strategy'].map(prompt => (
+            <button key={prompt} onClick={() => send(prompt)} disabled={loading || loadingConversation}>{prompt}<ArrowRight size={14} /></button>
+          ))}
+        </aside>
+        <section className="chat-panel">
+          <div className="messages">
+            {conversationError ? <div className="chart-message error">{conversationError}</div> : loadingConversation ? <div className="chart-message">Loading conversation…</div> : messages.length ? messages.map((message, i) => (
+              <div className={`message ${message.role}`} key={i}>{message.role === 'assistant' ? <AssistantMessage content={message.content} /> : message.content}</div>
+            )) : <div className="chat-welcome"><span><Sparkles /></span><h2>What are you learning?</h2><p>Ask a question and get a clear, student-friendly explanation.</p></div>}
+            {loading && <div className="message assistant"><span className="typing"><i /><i /><i /></span></div>}
+          </div>
+          <form className="chat-input" onSubmit={e => { e.preventDefault(); send(); }}>
+            <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ask about a subject or topic…" disabled={loadingConversation || Boolean(conversationError)} />
+            <button type="submit" disabled={loading || loadingConversation || Boolean(conversationError) || !input.trim()}><ArrowRight /></button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </Layout>;
 }
 
 function AnalyticsPage() {
@@ -255,15 +622,27 @@ function AnalyticsPage() {
   const [subjects, setSubjects] = useState<{ name: string; minutes: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  useEffect(() => {
-    Promise.all([api.get('/analytics/weekly'), api.get('/analytics/subjects')])
-      .then(([w, s]) => { setWeekly(w.data.data); setSubjects(s.data.data); })
-      .catch(() => setError('Could not load analytics. Please refresh and try again.'))
-      .finally(() => setLoading(false));
+  const loadAnalytics = useCallback(async () => {
+    try {
+      const [weeklyResponse, subjectsResponse] = await Promise.all([api.get('/analytics/weekly'), api.get('/analytics/subjects')]);
+      setWeekly(weeklyResponse.data.data);
+      setSubjects(subjectsResponse.data.data);
+      setError('');
+    } catch {
+      setError('Could not load analytics. Please refresh and try again.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+  const refreshAnalytics = () => {
+    setLoading(true);
+    setError('');
+    void loadAnalytics();
+  };
+  useEffect(() => { void loadAnalytics(); }, [loadAnalytics]);
   const max = Math.max(1, ...weekly.map(d => d.minutes));
   const hasActivity = weekly.some(day => day.minutes > 0);
-  return <Layout><div className="dashboard"><PageHeader title="Analytics" subtitle="Progress based on your saved study sessions" /><div className="analytics-grid">
+  return <Layout><div className="dashboard"><PageHeader title="Analytics" subtitle="Progress based on your saved study sessions" action={<button className="button secondary" onClick={refreshAnalytics} disabled={loading}><RefreshCw size={16} /> Refresh analytics</button>} /><div className="analytics-grid">
     <section className="panel">
       <div className="panel-head"><div><span>Last 7 days</span><h2>Study hours</h2></div></div>
       {loading ? <div className="chart-message">Loading study activity…</div> : error ? <div className="chart-message error">{error}</div> : weekly.length ? <>
@@ -287,6 +666,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/app" element={<ProtectedPage><Dashboard /></ProtectedPage>} />
+        <Route path="/app/profile" element={<ProtectedPage><AcademicProfilePage /></ProtectedPage>} />
         <Route path="/app/subjects" element={<ProtectedPage><SubjectsPage /></ProtectedPage>} />
         <Route path="/app/plans" element={<ProtectedPage><PlansPage /></ProtectedPage>} />
         <Route path="/app/focus" element={<ProtectedPage><FocusPage /></ProtectedPage>} />

@@ -5,7 +5,9 @@ import { env } from '../config/env.js';
 export const clerkAuth = clerkMiddleware();
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  if (env.NODE_ENV === 'test' || env.DEV_AUTH_BYPASS === 'true' || (!env.CLERK_SECRET_KEY && env.NODE_ENV !== 'production')) {
+  const developmentAuthEnabled = env.NODE_ENV !== 'production'
+    && (env.DEV_AUTH_BYPASS === 'true' || !env.CLERK_SECRET_KEY);
+  if (env.NODE_ENV === 'test' || developmentAuthEnabled) {
     res.locals.userId = req.header('x-dev-user-id') || 'dev-user';
     return next();
   }

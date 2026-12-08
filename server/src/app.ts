@@ -18,6 +18,7 @@ import { AIConversation } from './models/AIConversation.js';
 import { generateWithGemini } from './services/gemini.js';
 import { createFallbackPlan } from './services/planner.js';
 import { buildWeeklyBuckets } from './services/analytics.js';
+import { academicProfilePatchSchema, subjectSchema } from './validators/academic.js';
 
 export const app = express();
 app.use(helmet());
@@ -37,7 +38,7 @@ api.use(requireAuth);
 
 api.get('/users/me', async (_req, res) => ok(res, await UserProfile.findOne({ clerkUserId: res.locals.userId })));
 api.patch('/users/me', async (req, res) => {
-  const body = z.object({ name: z.string().optional(), educationLevel: z.string().optional(), course: z.string().optional(), timezone: z.string().optional(), availableDays: z.array(z.string()).optional(), dailyStudyHours: z.number().min(0).max(24).optional(), preferredStudyTime: z.string().optional(), academicGoals: z.string().optional() }).parse(req.body);
+  const body = academicProfilePatchSchema.parse(req.body);
   ok(res, await UserProfile.findOneAndUpdate({ clerkUserId: res.locals.userId }, body, { new: true, upsert: true }));
 });
 
@@ -55,11 +56,24 @@ api.get('/onboarding/status', async (_req, res) => {
   ok(res, { completed: Boolean(profile?.onboardingCompleted), profile });
 });
 
-const subjectSchema = z.object({ name: z.string().min(1), description: z.string().optional(), difficulty: z.enum(['easy', 'medium', 'hard']), preparationLevel: z.number().int().min(1).max(5), targetLevel: z.number().int().min(1).max(5).optional(), priority: z.enum(['low', 'medium', 'high']), targetWeeklyHours: z.number().min(0).max(168).optional(), topics: z.array(z.string()).optional() });
-api.get('/subjects', async (_req, res) => ok(res, await Subject.find({ userId: res.locals.userId }).sort({ priority: 1, name: 1 })));
+api.get('/subjects', async (req, res) => {
+  const filter = req.query.includeArchived === 'true'
+    ? { userId: res.locals.userId }
+    : { userId: res.locals.userId, archived: { $ne: true } };
+  ok(res, await Subject.find(filter).sort({ semesterNumber: 1, priority: 1, name: 1 }));
+});
 api.post('/subjects', async (req, res) => {
   const body = subjectSchema.parse(req.body);
-  const payload = { name: body.name, description: body.description ?? '', difficulty: body.difficulty, preparationLevel: body.preparationLevel, targetLevel: body.targetLevel ?? 5, priority: body.priority, targetWeeklyHours: body.targetWeeklyHours ?? 5, topics: body.topics ?? [], userId: res.locals.userId };
+  const payload = {
+    ...body,
+    description: body.description ?? '',
+    targetLevel: body.targetLevel ?? 5,
+    targetWeeklyHours: body.targetWeeklyHours ?? 5,
+    topics: body.topics ?? [],
+    units: body.units ?? [],
+    archived: false,
+    userId: res.locals.userId,
+  };
   ok(res, await Subject.create(payload), 'Subject added');
 });
 api.get('/subjects/:id', async (req, res) => {
@@ -69,7 +83,11 @@ api.get('/subjects/:id', async (req, res) => {
 });
 api.patch('/subjects/:id', async (req, res) => {
   const body = subjectSchema.partial().parse(req.body);
-  const item = await Subject.findOneAndUpdate({ _id: req.params.id, userId: res.locals.userId }, body, { new: true });
+  const item = await Subject.findOneAndUpdate(
+    { _id: req.params.id, userId: res.locals.userId },
+    body,
+    { new: true, runValidators: true },
+  );
   if (!item) throw new AppError(404, 'Subject not found', 'NOT_FOUND');
   ok(res, item, 'Subject updated');
 });
@@ -107,7 +125,7 @@ api.post('/plans/generate', async (req, res) => {
   const input = z.object({ startDate: z.string().optional() }).parse(req.body);
   const [profile, subjects, exams] = await Promise.all([
     UserProfile.findOne({ clerkUserId: res.locals.userId }),
-    Subject.find({ userId: res.locals.userId }),
+    Subject.find({ userId: res.locals.userId, archived: { $ne: true } }),
     Examination.find({ userId: res.locals.userId }).sort({ date: 1 }),
   ]);
   const payload = { profile, subjects, exams, startDate: input.startDate };
@@ -155,6 +173,10 @@ api.post('/sessions', async (req, res) => {
 api.get('/sessions', async (_req, res) => ok(res, await StudyLog.find({ userId: res.locals.userId }).sort({ startedAt: -1 }).limit(100)));
 api.get('/sessions/history', async (_req, res) => ok(res, await StudyLog.find({ userId: res.locals.userId }).sort({ startedAt: -1 }).limit(500)));
 
+api.get('/ai/conversation', async (_req, res) => {
+  const conversation = await AIConversation.findOne({ userId: res.locals.userId }).sort({ updatedAt: -1 });
+  ok(res, conversation ? { conversationId: conversation._id, messages: conversation.messages } : null);
+});
 api.post('/ai/chat', async (req, res) => {
   const body = z.object({ message: z.string().min(1).max(4000), conversationId: z.string().optional(), subjectId: z.string().optional() }).parse(req.body);
   if (!env.GEMINI_API_KEY) throw new AppError(503, 'Gemini is not configured. Add GEMINI_API_KEY to server/.env.', 'AI_NOT_CONFIGURED');

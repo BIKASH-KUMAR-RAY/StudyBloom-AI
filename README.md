@@ -6,12 +6,13 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 
 - **Landing page and sign-in:** Learn about StudyBloom and sign in or create an account with Clerk.
 - **Dashboard:** See total recorded study time, completed planned sessions, subject and exam counts, today's plan, and upcoming exam dates.
-- **Subjects:** Add subjects with a difficulty, priority, preparation level, and comma-separated topics. Review preparation progress and remove subjects.
+- **Academic profile:** Save your name, institution, engineering branch, academic year, semester, curriculum, study availability, and goals.
+- **Subjects and syllabus:** Organize a semester into subjects, units, and topics. Set topic difficulty and estimated time, reorder syllabus items, track topic completion, and archive subjects without deleting them.
 - **Exams:** Upcoming exams are shown on the dashboard. The API supports creating, viewing, editing, and deleting exam records.
 - **Study plans:** Generate a one-week schedule based on study profile, available days, study time, subjects, and exams. Mark plan sessions complete or pending.
 - **Focus timer:** Start with 25 minutes or set a custom duration from 1 to 1,440 minutes. Pause, resume, and reset it. Timer state is saved in browser storage for the signed-in user, so it survives navigation and refresh on that browser. Completed sessions are recorded by the API.
-- **AI study assistant:** Ask for explanations, revision help, quizzes, or study strategies. Replies render Markdown for readability. Messages are stored by the API.
-- **Analytics:** Review total study time, completed sessions, activity by day for the current seven-day period, and study time by subject.
+- **AI study assistant:** Ask for explanations, revision help, quizzes, or study strategies. Replies render Markdown for readability. The latest conversation is stored by the API and restored when the assistant is reopened or reloaded.
+- **Analytics:** Review total study time, completed sessions, activity by day for the current seven-day period, and study time by subject. Refresh the page data with the Analytics refresh button.
 
 ### Client pages
 
@@ -19,6 +20,7 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 | --- | --- |
 | `/` | Landing page and sign-in entry point. |
 | `/app` | Dashboard. |
+| `/app/profile` | Engineering academic profile and study availability. |
 | `/app/subjects` | Subject management. |
 | `/app/plans` | Weekly plans and session completion. |
 | `/app/focus` | Persistent focus timer. |
@@ -27,7 +29,7 @@ StudyBloom is a personalized study-planning app for students. It helps learners 
 
 ## Typical student workflow
 
-1. Sign in and add subjects, including topics and current preparation levels.
+1. Sign in, configure your academic profile, and add subjects with units and topics.
 2. Add exam dates through the exams API; the dashboard displays upcoming deadlines.
 3. Generate a weekly study plan and review its scheduled sessions.
 4. Study with the plan or focus timer, then mark planned sessions complete.
@@ -76,8 +78,8 @@ Browser (React client)
 
 ## Data stored
 
-- **User profile:** Name, course/education details, timezone, study availability, preferred time, goals, and onboarding status.
-- **Subject:** Name, difficulty, preparation/target levels, priority, weekly target, and topics.
+- **User profile:** Name, institution, engineering branch, academic year, current semester, curriculum, timezone, study availability, preferred time, goals, and onboarding status.
+- **Subject:** Name, semester, difficulty, preparation/target levels, priority, weekly target, legacy topics, and ordered units with topics. Topics track difficulty, estimated minutes, and completion separately from preparation level.
 - **Examination:** Title, date, linked subjects/topics, and notes.
 - **Study plan:** Date range, AI/fallback source, status, and scheduled sessions.
 - **Study log:** Start/end times, duration, optional subject/plan links, and notes.
@@ -94,8 +96,8 @@ Protected endpoints are under `/api/v1`. Except for `GET /health`, requests requ
 | `/health` | `GET` | Check API and MongoDB connection status. |
 | `/users/me` | `GET`, `PATCH` | Read or update the signed-in user's profile. |
 | `/onboarding` | `POST`; `/onboarding/status` | Save onboarding data and check completion. |
-| `/subjects` | `GET`, `POST` | List or create subjects. |
-| `/subjects/:id` | `GET`, `PATCH`, `DELETE` | Read, update, or delete a subject. |
+| `/subjects` | `GET`, `POST` | List active subjects or create a subject with an optional unit/topic syllabus. Pass `?includeArchived=true` to include archived subjects. |
+| `/subjects/:id` | `GET`, `PATCH`, `DELETE` | Read, update, archive/restore, or delete a subject. |
 | `/exams` | `GET`, `POST` | List or create exams. |
 | `/exams/:id` | `GET`, `PATCH`, `DELETE` | Read, update, or delete an exam. |
 | `/plans` | `GET` | List study plans. |
@@ -103,7 +105,8 @@ Protected endpoints are under `/api/v1`. Except for `GET /health`, requests requ
 | `/plans/:id` | `GET`, `PATCH` | Read or update a plan. |
 | `/plans/:id/sessions/:sessionId` | `PATCH` | Update a planned session; completion creates a study log. |
 | `/sessions`, `/sessions/history` | `GET`; `/sessions` also supports `POST` | Record and retrieve study sessions. |
-| `/ai/chat` | `POST` | Ask the Gemini study assistant a question. |
+| `/ai/conversation` | `GET` | Retrieve the signed-in user's latest AI conversation. |
+| `/ai/chat` | `POST` | Ask the Gemini study assistant a question and continue a conversation. |
 | `/analytics/summary`, `/analytics/weekly`, `/analytics/subjects` | `GET` | Retrieve study totals and activity summaries. |
 
 ## Run locally
@@ -129,6 +132,7 @@ Use `.env.example` as a reference. Put server settings in `server/.env` and Vite
 | File | Setting | Purpose |
 | --- | --- | --- |
 | `server/.env` | `MONGODB_URI` | MongoDB connection string. |
+| `server/.env` | `MONGODB_DNS_SERVERS` | Optional comma-separated DNS server IPs when Node cannot resolve MongoDB SRV records. |
 | `server/.env` | `CLERK_SECRET_KEY` | Verify Clerk sessions on the API. |
 | `server/.env` | `GEMINI_API_KEY` | Enable Gemini plan generation and chat. |
 | `server/.env` | `GEMINI_MODEL` | Select the Gemini API model. |
